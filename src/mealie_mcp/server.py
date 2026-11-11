@@ -10,6 +10,7 @@ Tool return-type conventions:
 import json
 import re
 import uuid
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -312,6 +313,91 @@ def set_recipe_notes(slug: str, notes_json: str) -> dict[str, Any]:
             note["title"] = str(n["title"])
         notes.append(note)
     return format_recipe_full(_get_client().update_recipe(slug, {"notes": notes}))
+
+
+@mcp.tool()
+def set_recipe_image_from_url(slug: str, url: str) -> dict[str, Any]:
+    """Set a recipe's image from a URL. Mealie downloads the image server-side.
+
+    Returns the recipe's new `image` value.
+    """
+    slug = validate_slug(slug)
+    url = validate_url(url)
+    result = _get_client().set_recipe_image_from_url(slug, url)
+    return {"slug": slug, "image": (result or {}).get("image")}
+
+
+def _parse_name_list(raw_json: str, field: str) -> list[str]:
+    """Parse a JSON array of names; strip, reject blanks, drop case-insensitive dups."""
+    raw = json.loads(raw_json)
+    if not isinstance(raw, list) or not all(isinstance(s, str) for s in raw):
+        raise ValueError(f"{field} must be a JSON array of strings.")
+    names: list[str] = []
+    seen: set[str] = set()
+    for s in raw:
+        name = s.strip()
+        if not name:
+            raise ValueError(f"{field} cannot contain empty names.")
+        if name.casefold() not in seen:
+            seen.add(name.casefold())
+            names.append(name)
+    return names
+
+
+def _resolve_organizers(
+    names: list[str],
+    search: Callable[[str], list[dict[str, Any]]],
+    create: Callable[[dict[str, Any]], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Map names to existing tags/categories (case-insensitive), creating misses."""
+    resolved: list[dict[str, Any]] = []
+    for name in names:
+        match = next(
+            (
+                item
+                for item in search(name)
+                if str(item.get("name") or "").casefold() == name.casefold()
+            ),
+            None,
+        )
+        item = match or create({"name": name})
+        resolved.append({"id": item["id"], "name": item["name"], "slug": item["slug"]})
+    return resolved
+
+
+@mcp.tool()
+def set_recipe_tags(slug: str, tags_json: str) -> dict[str, Any]:
+    """Replace a recipe's tags with exactly the given names.
+
+    `tags_json` is a JSON array of tag names (e.g. `["quick", "vegetarian"]`).
+    Existing tags are matched by name (case-insensitive); missing ones are
+    created. Pass `[]` to clear all tags. Other recipe fields are untouched.
+    """
+    slug = validate_slug(slug)
+    names = _parse_name_list(tags_json, "tags_json")
+    client = _get_client()
+    tags = _resolve_organizers(names, client.search_tags, client.create_tag)
+    return format_recipe_full(client.update_recipe(slug, {"tags": tags}))
+
+
+@mcp.tool()
+def set_recipe_categories(slug: str, categories_json: str) -> dict[str, Any]:
+    """Replace a recipe's categories with exactly the given names.
+
+    `categories_json` is a JSON array of category names (e.g. `["Dinner"]`).
+    Existing categories are matched by name (case-insensitive); missing ones
+    are created. Pass `[]` to clear all categories. Other recipe fields are
+    untouched.
+    """
+    slug = validate_slug(slug)
+    names = _parse_name_list(categories_json, "categories_json")
+    client = _get_client()
+    categories = _resolve_organizers(
+        names, client.search_categories, client.create_category
+    )
+    return format_recipe_full(
+        client.update_recipe(slug, {"recipeCategory": categories})
+    )
 
 
 def _parse_and_bind(

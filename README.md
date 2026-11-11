@@ -79,6 +79,9 @@ claude mcp add mealie \
 | `set_recipe_instructions`         | Replace step list (JSON array of lines)                               |
 | `set_recipe_notes`                | Replace notes (JSON array of {title,text})                            |
 | `set_recipe_rating`               | Per-user rating / favorite                                            |
+| `set_recipe_image_from_url`       | Set the image from a URL (Mealie fetches it server-side)              |
+| `set_recipe_tags`                 | Replace tags by name (JSON array); creates missing tags               |
+| `set_recipe_categories`           | Replace categories by name (JSON array); creates missing categories   |
 | `delete_recipe`                   | Delete by slug                                                        |
 
 ### Cookbooks (full CRUD)

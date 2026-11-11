@@ -10,9 +10,12 @@ import pytest
 from mealie_mcp.server import (
     get_server_version,
     mcp,
+    set_recipe_categories,
+    set_recipe_image_from_url,
     set_recipe_ingredients,
     set_recipe_instructions,
     set_recipe_notes,
+    set_recipe_tags,
 )
 
 
@@ -47,6 +50,9 @@ class TestRegisteredTools:
         "set_recipe_ingredients_parsed",
         "set_recipe_instructions",
         "set_recipe_notes",
+        "set_recipe_image_from_url",
+        "set_recipe_tags",
+        "set_recipe_categories",
         "parse_recipe_ingredients",
         # cookbooks
         "list_cookbooks",
@@ -264,3 +270,89 @@ class TestSetRecipeNotes:
         with pytest.raises(ValueError, match="with at least 'text'"):
             set_recipe_notes("soup", json.dumps([{"title": "T"}]))
         mock_client.update_recipe.assert_not_called()
+
+
+class TestSetRecipeImageFromUrl:
+    def test_returns_image(self, mock_client):
+        mock_client.set_recipe_image_from_url.return_value = {"image": "Xy12"}
+        result = set_recipe_image_from_url("soup", "https://example.com/a.jpg")
+        mock_client.set_recipe_image_from_url.assert_called_once_with(
+            "soup", "https://example.com/a.jpg"
+        )
+        assert result == {"slug": "soup", "image": "Xy12"}
+
+    def test_rejects_bad_url(self, mock_client):
+        with pytest.raises(ValueError, match="http"):
+            set_recipe_image_from_url("soup", "ftp://example.com/a.jpg")
+        mock_client.set_recipe_image_from_url.assert_not_called()
+
+
+def _tag(name: str) -> dict:
+    return {
+        "id": str(uuid.uuid4()),
+        "groupId": str(uuid.uuid4()),
+        "name": name,
+        "slug": name.lower(),
+    }
+
+
+class TestSetRecipeTags:
+    def test_reuses_existing_and_creates_missing(self, mock_client):
+        quick = _tag("Quick")
+        vegan = _tag("vegan")
+        # search is fuzzy; only the case-insensitive exact name counts
+        mock_client.search_tags.side_effect = lambda name: {
+            "quick": [_tag("Quickish"), quick],
+            "Vegan": [],
+        }[name]
+        mock_client.create_tag.return_value = vegan
+        set_recipe_tags("soup", json.dumps(["quick", "Vegan"]))
+        mock_client.create_tag.assert_called_once_with({"name": "Vegan"})
+        slug, patch_arg = mock_client.update_recipe.call_args.args
+        assert slug == "soup"
+        assert patch_arg == {
+            "tags": [
+                {"id": quick["id"], "name": "Quick", "slug": "quick"},
+                {"id": vegan["id"], "name": "vegan", "slug": "vegan"},
+            ]
+        }
+
+    def test_dedupes_case_insensitively(self, mock_client):
+        mock_client.search_tags.return_value = [_tag("Quick")]
+        set_recipe_tags("soup", json.dumps(["Quick", "quick ", "QUICK"]))
+        assert mock_client.search_tags.call_count == 1
+        _, patch_arg = mock_client.update_recipe.call_args.args
+        assert len(patch_arg["tags"]) == 1
+
+    def test_empty_list_clears(self, mock_client):
+        set_recipe_tags("soup", "[]")
+        _, patch_arg = mock_client.update_recipe.call_args.args
+        assert patch_arg == {"tags": []}
+
+    def test_rejects_non_strings(self, mock_client):
+        with pytest.raises(ValueError, match="JSON array of strings"):
+            set_recipe_tags("soup", "[1]")
+        mock_client.update_recipe.assert_not_called()
+
+    def test_rejects_blank_name(self, mock_client):
+        with pytest.raises(ValueError, match="empty names"):
+            set_recipe_tags("soup", json.dumps(["ok", "  "]))
+        mock_client.update_recipe.assert_not_called()
+
+
+class TestSetRecipeCategories:
+    def test_sets_recipe_category(self, mock_client):
+        dinner = _tag("Dinner")
+        mock_client.search_categories.return_value = [dinner]
+        set_recipe_categories("soup", json.dumps(["dinner"]))
+        mock_client.create_category.assert_not_called()
+        _, patch_arg = mock_client.update_recipe.call_args.args
+        assert patch_arg == {
+            "recipeCategory": [{"id": dinner["id"], "name": "Dinner", "slug": "dinner"}]
+        }
+
+    def test_creates_missing(self, mock_client):
+        mock_client.search_categories.return_value = []
+        mock_client.create_category.return_value = _tag("Brunch")
+        set_recipe_categories("soup", json.dumps(["Brunch"]))
+        mock_client.create_category.assert_called_once_with({"name": "Brunch"})

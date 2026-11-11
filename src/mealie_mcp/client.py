@@ -172,6 +172,14 @@ class MealieClient:
             "DELETE", f"/api/recipes/{slug}", action=f"delete_recipe({slug})"
         )
 
+    def set_recipe_image_from_url(self, slug: str, url: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/api/recipes/{slug}/image",
+            json={"url": url},
+            action=f"set_recipe_image_from_url({slug})",
+        )
+
     # ------------------------------------------------------------------
     # Cookbooks
     # ------------------------------------------------------------------
@@ -501,6 +509,17 @@ class MealieClient:
             action=action,
         )
 
+    def _taxonomy_search(
+        self, path: str, search: str, action: str
+    ) -> list[dict[str, Any]]:
+        data = self._request(
+            "GET",
+            path,
+            params={**self._page_params(1, 100), "search": search},
+            action=action,
+        )
+        return (data or {}).get("items") or []
+
     def _taxonomy_get(self, path: str, item_id: str, action: str) -> dict[str, Any]:
         return self._request("GET", f"{path}/{item_id}", action=action)
 
@@ -525,6 +544,11 @@ class MealieClient:
     def list_categories(self, *, page: int = 1, per_page: int = 100):
         return self._taxonomy_list(
             "/api/organizers/categories", page, per_page, "list_categories"
+        )
+
+    def search_categories(self, search: str) -> list[dict[str, Any]]:
+        return self._taxonomy_search(
+            "/api/organizers/categories", search, "search_categories"
         )
 
     def get_category(self, category_id: str):
@@ -553,6 +577,9 @@ class MealieClient:
     # Tags
     def list_tags(self, *, page: int = 1, per_page: int = 100):
         return self._taxonomy_list("/api/organizers/tags", page, per_page, "list_tags")
+
+    def search_tags(self, search: str) -> list[dict[str, Any]]:
+        return self._taxonomy_search("/api/organizers/tags", search, "search_tags")
 
     def get_tag(self, tag_id: str):
         return self._taxonomy_get("/api/organizers/tags", tag_id, f"get_tag({tag_id})")

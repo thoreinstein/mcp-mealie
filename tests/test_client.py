@@ -117,6 +117,16 @@ class TestDeleteRecipe:
         assert args == ("DELETE", "/api/recipes/tacos")
 
 
+class TestSetRecipeImageFromUrl:
+    def test_posts_url(self, client):
+        client._http.request.return_value = _json_response({"image": "Xy12"})
+        result = client.set_recipe_image_from_url("tacos", "https://example.com/a.jpg")
+        assert result == {"image": "Xy12"}
+        args, kwargs = client._http.request.call_args
+        assert args == ("POST", "/api/recipes/tacos/image")
+        assert kwargs["json"] == {"url": "https://example.com/a.jpg"}
+
+
 class TestSetRecipeRating:
     def test_resolves_user_id_then_posts(self, client):
         client._http.request.side_effect = [
@@ -218,6 +228,21 @@ class TestTaxonomy:
     def test_categories_path(self, client):
         client._http.request.return_value = _json_response({"items": []})
         client.list_categories()
+        args, _ = client._http.request.call_args
+        assert args == ("GET", "/api/organizers/categories")
+
+    def test_search_tags_returns_items(self, client):
+        client._http.request.return_value = _json_response(
+            {"items": [{"name": "Quick"}]}
+        )
+        assert client.search_tags("quick") == [{"name": "Quick"}]
+        args, kwargs = client._http.request.call_args
+        assert args == ("GET", "/api/organizers/tags")
+        assert kwargs["params"] == {"page": 1, "perPage": 100, "search": "quick"}
+
+    def test_search_categories_path(self, client):
+        client._http.request.return_value = _json_response({"items": []})
+        assert client.search_categories("dinner") == []
         args, _ = client._http.request.call_args
         assert args == ("GET", "/api/organizers/categories")
 
