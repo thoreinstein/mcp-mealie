@@ -111,6 +111,18 @@ def format_recipe_page(data: dict[str, Any]) -> dict[str, Any]:
     return format_page(data, format_recipe_summary)
 
 
+def format_timeline_event(e: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": e.get("id"),
+        "recipe_id": e.get("recipeId"),
+        "subject": e.get("subject"),
+        "event_type": e.get("eventType"),
+        "event_message": e.get("eventMessage"),
+        "timestamp": e.get("timestamp"),
+        "has_image": e.get("image") == "has image",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Cookbooks
 # ---------------------------------------------------------------------------

@@ -7,8 +7,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mealie_mcp import main
 from mealie_mcp.server import (
+    create_timeline_event,
+    delete_timeline_event,
     get_server_version,
+    list_timeline_events,
     mcp,
     set_recipe_categories,
     set_recipe_image_from_url,
@@ -16,6 +20,7 @@ from mealie_mcp.server import (
     set_recipe_instructions,
     set_recipe_notes,
     set_recipe_tags,
+    update_timeline_event,
 )
 
 
@@ -53,6 +58,11 @@ class TestRegisteredTools:
         "set_recipe_image_from_url",
         "set_recipe_tags",
         "set_recipe_categories",
+        # timeline
+        "create_timeline_event",
+        "list_timeline_events",
+        "update_timeline_event",
+        "delete_timeline_event",
         "parse_recipe_ingredients",
         # cookbooks
         "list_cookbooks",
@@ -356,3 +366,127 @@ class TestSetRecipeCategories:
         mock_client.create_category.return_value = _tag("Brunch")
         set_recipe_categories("soup", json.dumps(["Brunch"]))
         mock_client.create_category.assert_called_once_with({"name": "Brunch"})
+
+
+RECIPE_ID = "11111111-1111-4111-8111-111111111111"
+EVENT_ID = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture
+def timeline_client(mock_client):
+    mock_client.get_recipe.return_value = {"id": RECIPE_ID, "slug": "soup"}
+    mock_client.create_timeline_event.return_value = {
+        "id": EVENT_ID,
+        "recipeId": RECIPE_ID,
+        "subject": "Made it",
+        "eventType": "info",
+        "eventMessage": None,
+        "timestamp": "2026-11-19T18:00:00Z",
+        "image": "does not have image",
+    }
+    return mock_client
+
+
+class TestCreateTimelineEvent:
+    def test_posts_info_event_and_bumps_last_made(self, timeline_client):
+        timeline_client.get_household_recipe.return_value = {
+            "lastMade": "2026-11-01T23:59:59"
+        }
+        result = create_timeline_event(
+            "soup", "Made it", "Great", "2026-11-19T18:00:00+00:00"
+        )
+        body = timeline_client.create_timeline_event.call_args.args[0]
+        assert body == {
+            "recipeId": RECIPE_ID,
+            "subject": "Made it",
+            "eventType": "info",
+            "eventMessage": "Great",
+            "timestamp": "2026-11-19T18:00:00+00:00",
+        }
+        timeline_client.update_recipe_last_made.assert_called_once_with(
+            "soup", "2026-11-19T18:00:00+00:00"
+        )
+        assert result["last_made_updated"] is True
+        assert result["event"]["id"] == EVENT_ID
+
+    def test_keeps_newer_last_made(self, timeline_client):
+        timeline_client.get_household_recipe.return_value = {
+            "lastMade": "2026-12-01T00:00:00Z"
+        }
+        result = create_timeline_event("soup", "Made it", "", "2026-11-19T18:00Z")
+        timeline_client.update_recipe_last_made.assert_not_called()
+        assert result["last_made_updated"] is False
+
+    def test_sets_last_made_when_never_made(self, timeline_client):
+        timeline_client.get_household_recipe.return_value = {"lastMade": None}
+        create_timeline_event("soup", "Made it")
+        timeline_client.update_recipe_last_made.assert_called_once()
+
+    def test_defaults_timestamp_to_now(self, timeline_client):
+        timeline_client.get_household_recipe.return_value = {"lastMade": None}
+        create_timeline_event("soup", "Made it")
+        body = timeline_client.create_timeline_event.call_args.args[0]
+        assert body["eventMessage"] is None
+        assert body["timestamp"].endswith("+00:00")
+
+    def test_accepts_recipe_id(self, timeline_client):
+        timeline_client.get_household_recipe.return_value = {"lastMade": None}
+        create_timeline_event(RECIPE_ID, "Made it")
+        timeline_client.get_recipe.assert_called_once_with(RECIPE_ID)
+        timeline_client.get_household_recipe.assert_called_once_with("soup")
+
+    def test_rejects_bad_timestamp(self, timeline_client):
+        with pytest.raises(ValueError, match="ISO 8601"):
+            create_timeline_event("soup", "Made it", "", "last tuesday")
+        timeline_client.create_timeline_event.assert_not_called()
+
+
+class TestListTimelineEvents:
+    def test_filters_by_recipe_slug(self, timeline_client):
+        timeline_client.list_timeline_events.return_value = {"items": []}
+        list_timeline_events(RECIPE_ID, page=2, per_page=5)
+        kwargs = timeline_client.list_timeline_events.call_args.kwargs
+        assert kwargs == {
+            "query_filter": 'recipe.slug="soup"',
+            "page": 2,
+            "per_page": 5,
+        }
+
+
+class TestUpdateTimelineEvent:
+    def test_sends_only_given_fields(self, mock_client):
+        mock_client.update_timeline_event.return_value = {"id": EVENT_ID}
+        update_timeline_event(EVENT_ID, event_message="Better with lime")
+        mock_client.update_timeline_event.assert_called_once_with(
+            EVENT_ID, {"eventMessage": "Better with lime"}
+        )
+
+    def test_rejects_no_changes(self, mock_client):
+        with pytest.raises(ValueError, match="no changes"):
+            update_timeline_event(EVENT_ID)
+
+
+class TestDeleteTimelineEvent:
+    def test_rejects_non_uuid(self, mock_client):
+        with pytest.raises(ValueError, match="UUID"):
+            delete_timeline_event("nope")
+        mock_client.delete_timeline_event.assert_not_called()
+
+
+class TestMain:
+    def test_stdio_by_default(self):
+        with patch("mealie_mcp.mcp") as fake:
+            main([])
+        fake.run.assert_called_once_with(transport="stdio")
+
+    def test_http_on_loopback_with_tunnel_host(self):
+        with patch("mealie_mcp.mcp") as fake:
+            fake.settings.transport_security.allowed_hosts = ["127.0.0.1:*"]
+            fake.settings.transport_security.allowed_origins = []
+            main(["--http", "--port", "9930", "--allowed-host", "mcp.example.com"])
+        assert fake.settings.host == "127.0.0.1"
+        assert fake.settings.port == 9930
+        security = fake.settings.transport_security
+        assert security.allowed_hosts == ["127.0.0.1:*", "mcp.example.com"]
+        assert security.allowed_origins == ["https://mcp.example.com"]
+        fake.run.assert_called_once_with(transport="streamable-http")

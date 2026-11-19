@@ -57,6 +57,17 @@ claude mcp add mealie \
   -- uvx mcp-mealie
 ```
 
+### Remote (Streamable HTTP)
+
+```bash
+mcp-mealie --http --port 9930 --allowed-host mcp.example.com
+```
+
+Serves MCP at `http://127.0.0.1:9930/mcp`, loopback only, with no auth of its
+own: put it behind a tunnel or reverse proxy that authenticates (e.g.
+Cloudflare Access). `--allowed-host` (repeatable) adds the public hostname to
+the DNS-rebinding allowlist; requests with any other Host header get 421.
+
 ## Tools
 
 ### Diagnostics
@@ -83,6 +94,14 @@ claude mcp add mealie \
 | `set_recipe_tags`                 | Replace tags by name (JSON array); creates missing tags               |
 | `set_recipe_categories`           | Replace categories by name (JSON array); creates missing categories   |
 | `delete_recipe`                   | Delete by slug                                                        |
+
+### Recipe timeline
+| Tool                    | Description                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `create_timeline_event` | Add an "info" event (slug or id); bumps last-made like "I Made This"         |
+| `list_timeline_events`  | One recipe's events, newest first                                            |
+| `update_timeline_event` | Edit subject and/or message                                                  |
+| `delete_timeline_event` | Delete by event id                                                           |
 
 ### Cookbooks (full CRUD)
 | Tool                | Description                                          |

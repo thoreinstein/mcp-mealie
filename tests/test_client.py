@@ -127,6 +127,54 @@ class TestSetRecipeImageFromUrl:
         assert kwargs["json"] == {"url": "https://example.com/a.jpg"}
 
 
+class TestTimeline:
+    def test_list_newest_first(self, client):
+        client._http.request.return_value = _json_response({"items": []})
+        client.list_timeline_events(query_filter='recipe.slug="soup"')
+        args, kwargs = client._http.request.call_args
+        assert args == ("GET", "/api/recipes/timeline/events")
+        assert kwargs["params"] == {
+            "page": 1,
+            "perPage": 20,
+            "queryFilter": 'recipe.slug="soup"',
+            "orderBy": "timestamp",
+            "orderDirection": "desc",
+        }
+
+    def test_update_keeps_current_fields(self, client):
+        current = {
+            "id": "e1",
+            "subject": "Made it",
+            "eventMessage": "Good",
+            "image": "has image",
+        }
+        client._http.request.side_effect = [
+            _json_response(current),
+            _json_response({**current, "subject": "Made it twice"}),
+        ]
+        client.update_timeline_event("e1", {"subject": "Made it twice"})
+        args, kwargs = client._http.request.call_args
+        assert args == ("PUT", "/api/recipes/timeline/events/e1")
+        assert kwargs["json"] == {
+            "subject": "Made it twice",
+            "eventMessage": "Good",
+            "image": "has image",
+        }
+
+    def test_last_made_patch(self, client):
+        client._http.request.return_value = _json_response({})
+        client.update_recipe_last_made("soup", "2026-11-19T18:00:00+00:00")
+        args, kwargs = client._http.request.call_args
+        assert args == ("PATCH", "/api/recipes/soup/last-made")
+        assert kwargs["json"] == {"timestamp": "2026-11-19T18:00:00+00:00"}
+
+    def test_household_recipe_path(self, client):
+        client._http.request.return_value = _json_response({"lastMade": None})
+        client.get_household_recipe("soup")
+        args, _ = client._http.request.call_args
+        assert args == ("GET", "/api/households/self/recipes/soup")
+
+
 class TestSetRecipeRating:
     def test_resolves_user_id_then_posts(self, client):
         client._http.request.side_effect = [

@@ -11,6 +11,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -32,6 +33,7 @@ from .formatting import (
     format_shopping_item,
     format_shopping_list,
     format_taxonomy_item,
+    format_timeline_event,
     format_unit,
     format_user,
 )
@@ -40,6 +42,7 @@ from .validation import (
     validate_day_of_week,
     validate_entry_type,
     validate_iso_date,
+    validate_iso_datetime,
     validate_limit,
     validate_non_empty,
     validate_page,
@@ -398,6 +401,101 @@ def set_recipe_categories(slug: str, categories_json: str) -> dict[str, Any]:
     return format_recipe_full(
         client.update_recipe(slug, {"recipeCategory": categories})
     )
+
+
+# ---------------------------------------------------------------------------
+# Recipe timeline
+# ---------------------------------------------------------------------------
+
+
+def _resolve_recipe(client: MealieClient, recipe: str) -> dict[str, Any]:
+    """Fetch a recipe by slug or UUID (GET /api/recipes/{key} accepts both)."""
+    key = recipe.strip()
+    try:
+        key = validate_uuid(key, "recipe")
+    except ValueError:
+        key = validate_slug(key)
+    return client.get_recipe(key)
+
+
+def _parse_api_datetime(value: str) -> datetime:
+    """Parse a Mealie timestamp; naive values are UTC."""
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+@mcp.tool()
+def create_timeline_event(
+    recipe: str,
+    subject: str,
+    event_message: str = "",
+    timestamp: str = "",
+) -> dict[str, Any]:
+    """Add an "info" event to a recipe's timeline, like Mealie's "I Made This".
+
+    `recipe` is a slug or recipe UUID. `timestamp` is ISO 8601 (naive values
+    are local time); empty means now. As in the Mealie UI, the recipe's
+    last-made date moves to this timestamp if it is newer than the current one.
+    """
+    subject = validate_non_empty(subject, "subject")
+    when = validate_iso_datetime(timestamp) if timestamp else datetime.now(UTC)
+    client = _get_client()
+    r = _resolve_recipe(client, recipe)
+    body: dict[str, Any] = {
+        "recipeId": r["id"],
+        "subject": subject,
+        "eventType": "info",
+        "eventMessage": event_message or None,
+        "timestamp": when.isoformat(),
+    }
+    event = client.create_timeline_event(body)
+    last_made = client.get_household_recipe(r["slug"]).get("lastMade")
+    updated = not last_made or when > _parse_api_datetime(last_made)
+    if updated:
+        client.update_recipe_last_made(r["slug"], when.isoformat())
+    return {
+        "event": format_timeline_event(event),
+        "last_made_updated": updated,
+    }
+
+
+@mcp.tool()
+def list_timeline_events(
+    recipe: str, page: int = 1, per_page: int = 20
+) -> dict[str, Any]:
+    """List one recipe's timeline events, newest first. `recipe` is slug or UUID."""
+    client = _get_client()
+    r = _resolve_recipe(client, recipe)
+    data = client.list_timeline_events(
+        query_filter=f'recipe.slug="{r["slug"]}"',
+        page=validate_page(page),
+        per_page=validate_limit(per_page, max_val=100),
+    )
+    return format_page(data, format_timeline_event)
+
+
+@mcp.tool()
+def update_timeline_event(
+    event_id: str, subject: str = "", event_message: str = ""
+) -> dict[str, Any]:
+    """Edit a timeline event's subject and/or message. Empty fields are unchanged."""
+    event_id = validate_uuid(event_id, "event_id")
+    patch: dict[str, Any] = {}
+    if subject.strip():
+        patch["subject"] = subject.strip()
+    if event_message:
+        patch["eventMessage"] = event_message
+    if not patch:
+        raise ValueError("update_timeline_event called with no changes.")
+    return format_timeline_event(_get_client().update_timeline_event(event_id, patch))
+
+
+@mcp.tool()
+def delete_timeline_event(event_id: str) -> dict[str, Any]:
+    """Delete a timeline event by UUID. The recipe's last-made date is unchanged."""
+    event_id = validate_uuid(event_id, "event_id")
+    _get_client().delete_timeline_event(event_id)
+    return {"deleted": event_id}
 
 
 def _parse_and_bind(

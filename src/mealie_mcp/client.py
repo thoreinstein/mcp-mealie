@@ -180,6 +180,87 @@ class MealieClient:
             action=f"set_recipe_image_from_url({slug})",
         )
 
+    def get_household_recipe(self, slug: str) -> dict[str, Any]:
+        """Per-household recipe summary; carries `lastMade`."""
+        return self._request(
+            "GET",
+            f"/api/households/self/recipes/{slug}",
+            action=f"get_household_recipe({slug})",
+        )
+
+    def update_recipe_last_made(self, slug: str, timestamp: str) -> Any:
+        return self._request(
+            "PATCH",
+            f"/api/recipes/{slug}/last-made",
+            json={"timestamp": timestamp},
+            action=f"update_recipe_last_made({slug})",
+        )
+
+    # ------------------------------------------------------------------
+    # Recipe timeline
+    # ------------------------------------------------------------------
+
+    def list_timeline_events(
+        self,
+        *,
+        query_filter: str,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = self._page_params(page, per_page)
+        params["queryFilter"] = query_filter
+        params["orderBy"] = "timestamp"
+        params["orderDirection"] = "desc"
+        return self._request(
+            "GET",
+            "/api/recipes/timeline/events",
+            params=params,
+            action="list_timeline_events",
+        )
+
+    def get_timeline_event(self, event_id: str) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            f"/api/recipes/timeline/events/{event_id}",
+            action=f"get_timeline_event({event_id})",
+        )
+
+    def create_timeline_event(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/recipes/timeline/events",
+            json=body,
+            action="create_timeline_event",
+        )
+
+    def update_timeline_event(
+        self, event_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any]:
+        if not patch:
+            raise MealieError("update_timeline_event called with no fields to update.")
+        current = self.get_timeline_event(event_id)
+        # PUT takes only subject/eventMessage/image; carry the current values
+        # so unspecified fields (and the image flag) are kept.
+        body = {
+            "subject": current.get("subject"),
+            "eventMessage": current.get("eventMessage"),
+            "image": current.get("image"),
+            **patch,
+        }
+        return self._request(
+            "PUT",
+            f"/api/recipes/timeline/events/{event_id}",
+            json=body,
+            action=f"update_timeline_event({event_id})",
+        )
+
+    def delete_timeline_event(self, event_id: str) -> Any:
+        return self._request(
+            "DELETE",
+            f"/api/recipes/timeline/events/{event_id}",
+            action=f"delete_timeline_event({event_id})",
+        )
+
     # ------------------------------------------------------------------
     # Cookbooks
     # ------------------------------------------------------------------

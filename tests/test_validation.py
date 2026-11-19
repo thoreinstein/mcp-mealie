@@ -6,6 +6,7 @@ from mealie_mcp.validation import (
     validate_day_of_week,
     validate_entry_type,
     validate_iso_date,
+    validate_iso_datetime,
     validate_limit,
     validate_non_empty,
     validate_page,
@@ -159,3 +160,18 @@ class TestValidateParser:
     def test_rejects_other(self):
         with pytest.raises(ValueError, match="parser"):
             validate_parser("magic")
+
+
+class TestValidateIsoDatetime:
+    def test_converts_offset_to_utc(self):
+        assert (
+            validate_iso_datetime("2026-11-19T13:00:00-05:00").isoformat()
+            == "2026-11-19T18:00:00+00:00"
+        )
+
+    def test_naive_is_aware(self):
+        assert validate_iso_datetime("2026-11-19T13:00").tzinfo is not None
+
+    def test_rejects_garbage(self):
+        with pytest.raises(ValueError, match="ISO 8601"):
+            validate_iso_datetime("tomorrow")

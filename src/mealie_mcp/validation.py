@@ -1,7 +1,7 @@
 """Input validation helpers for Mealie parameters."""
 
 import re
-from datetime import date
+from datetime import UTC, date, datetime
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _UUID_RE = re.compile(
@@ -71,6 +71,25 @@ def validate_uuid(value: str, field: str = "id") -> str:
     if not _UUID_RE.match(value):
         raise ValueError(f"{field} must be a UUID, got '{value}'.")
     return value
+
+
+def validate_iso_datetime(value: str) -> datetime:
+    """Parse an ISO 8601 date-time; naive values are taken as local time.
+
+    Returns an aware datetime in UTC.
+    """
+    value = value.strip()
+    if not value:
+        raise ValueError("timestamp cannot be empty.")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"timestamp must be ISO 8601 (e.g. 2026-11-19T18:30), got '{value}'."
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return parsed.astimezone(UTC)
 
 
 def validate_iso_date(value: str) -> str:
