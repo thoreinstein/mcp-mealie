@@ -5,14 +5,19 @@ import uuid
 from importlib.metadata import version
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from mealie_mcp import main
+from mealie_mcp.client import MealieError
 from mealie_mcp.server import (
     create_timeline_event,
+    create_tool,
     delete_timeline_event,
     get_server_version,
+    get_tool,
     list_timeline_events,
+    list_tools,
     mcp,
     set_recipe_categories,
     set_recipe_image_from_url,
@@ -20,7 +25,9 @@ from mealie_mcp.server import (
     set_recipe_instructions,
     set_recipe_notes,
     set_recipe_tags,
+    set_tools_on_hand,
     update_timeline_event,
+    update_tool,
 )
 
 
@@ -118,6 +125,7 @@ class TestRegisteredTools:
         "create_tool",
         "update_tool",
         "delete_tool",
+        "set_tools_on_hand",
         # foods
         "list_foods",
         "get_food",
@@ -157,6 +165,96 @@ def mock_client():
     fake.update_recipe.return_value = {"slug": "soup", "name": "Soup"}
     with patch("mealie_mcp.server._get_client", return_value=fake):
         yield fake
+
+
+class TestToolOnHand:
+    IDS = [str(uuid.UUID(int=n)) for n in range(1, 4)]
+
+    @staticmethod
+    def _tool(tool_id, on_hand=True):
+        return {
+            "id": tool_id,
+            "name": "Wok",
+            "slug": "wok",
+            "householdsWithTool": ["family"] if on_hand else ["cabin"],
+        }
+
+    @pytest.fixture(autouse=True)
+    def tools(self, mock_client):
+        mock_client.household_slug.return_value = "family"
+        mock_client.create_tool.side_effect = lambda body: {"id": "t", **body}
+        mock_client.update_tool.side_effect = lambda tid, patch: self._tool(tid)
+        mock_client.set_tool_on_hand.side_effect = lambda tid, on_hand, name="": (
+            self._tool(tid, on_hand)
+        )
+
+    def test_create_on_hand(self, mock_client):
+        assert create_tool("Wok", on_hand=True)["on_hand"] is True
+        mock_client.create_tool.assert_called_once_with(
+            {"name": "Wok", "householdsWithTool": ["family"]}
+        )
+
+    def test_create_default(self, mock_client):
+        assert create_tool("Wok")["on_hand"] is False
+        mock_client.create_tool.assert_called_once_with({"name": "Wok"})
+
+    def test_update_name_only(self, mock_client):
+        assert update_tool(self.IDS[0], name="Wok")["on_hand"] is True
+        mock_client.update_tool.assert_called_once_with(self.IDS[0], {"name": "Wok"})
+        mock_client.set_tool_on_hand.assert_not_called()
+
+    def test_update_off_hand(self, mock_client):
+        assert update_tool(self.IDS[0], on_hand=False)["on_hand"] is False
+        mock_client.set_tool_on_hand.assert_called_once_with(
+            self.IDS[0], False, name=""
+        )
+
+    def test_update_both(self, mock_client):
+        update_tool(self.IDS[0], name="Wok", on_hand=True)
+        mock_client.set_tool_on_hand.assert_called_once_with(
+            self.IDS[0], True, name="Wok"
+        )
+        mock_client.update_tool.assert_not_called()
+
+    def test_update_nothing_raises(self, mock_client):
+        with pytest.raises(ValueError, match="no changes"):
+            update_tool(self.IDS[0])
+
+    def test_reads_report_on_hand(self, mock_client):
+        mock_client.list_tools.return_value = {
+            "items": [self._tool("a", True), self._tool("b", False)]
+        }
+        mock_client.get_tool.return_value = self._tool(self.IDS[0], True)
+        assert [t["on_hand"] for t in list_tools()["items"]] == [True, False]
+        assert get_tool(self.IDS[0])["on_hand"] is True
+
+    def test_bulk_sets_each(self, mock_client):
+        a, b, _ = self.IDS
+        out = set_tools_on_hand(json.dumps([b, a, b]), True)
+        assert [(t["id"], t["on_hand"]) for t in out] == [(b, True), (a, True)]
+        assert mock_client.set_tool_on_hand.call_count == 2
+
+    @pytest.mark.parametrize("ids", [[IDS[0], "nope"], []])
+    def test_bulk_bad_input_writes_nothing(self, mock_client, ids):
+        with pytest.raises(ValueError):
+            set_tools_on_hand(json.dumps(ids), True)
+        mock_client.set_tool_on_hand.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("error", "status"),
+        [
+            (MealieError("boom", status_code=500), 500),
+            (httpx.ReadTimeout("boom"), None),
+        ],
+    )
+    def test_bulk_partial_failure(self, mock_client, error, status):
+        mock_client.set_tool_on_hand.side_effect = [self._tool(self.IDS[0]), error]
+        with pytest.raises(MealieError) as exc:
+            set_tools_on_hand(json.dumps(self.IDS), True)
+        assert exc.value.status_code == status
+        for part in ("1 of 3", self.IDS[1], "boom"):
+            assert part in str(exc.value)
+        assert mock_client.set_tool_on_hand.call_count == 2
 
 
 class TestSetRecipeIngredients:

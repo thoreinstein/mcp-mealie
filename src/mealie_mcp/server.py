@@ -15,9 +15,10 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+import httpx
 from mcp.server.fastmcp import FastMCP
 
-from .client import MealieClient
+from .client import MealieClient, MealieError
 from .formatting import (
     format_about,
     format_cookbook,
@@ -34,6 +35,7 @@ from .formatting import (
     format_shopping_list,
     format_taxonomy_item,
     format_timeline_event,
+    format_tool,
     format_unit,
     format_user,
 )
@@ -1151,34 +1153,84 @@ def delete_tag(tag_id: str) -> dict[str, Any]:
 
 @mcp.tool()
 def list_tools(page: int = 1, per_page: int = 100) -> dict[str, Any]:
-    """List kitchen tools."""
-    data = _get_client().list_tools(
+    """List kitchen tools. `on_hand` is for your own household."""
+    client = _get_client()
+    data = client.list_tools(
         page=validate_page(page),
         per_page=validate_limit(per_page, max_val=200),
     )
-    return format_page(data, format_taxonomy_item)
+    household = client.household_slug()
+    return format_page(data, lambda t: format_tool(t, household))
 
 
 @mcp.tool()
 def get_tool(tool_id: str) -> dict[str, Any]:
-    """Fetch a kitchen tool by UUID."""
+    """Fetch a kitchen tool by UUID. `on_hand` is for your own household."""
     tool_id = validate_uuid(tool_id, "tool_id")
-    return format_taxonomy_item(_get_client().get_tool(tool_id))
+    client = _get_client()
+    return format_tool(client.get_tool(tool_id), client.household_slug())
 
 
 @mcp.tool()
-def create_tool(name: str) -> dict[str, Any]:
-    """Create a kitchen tool."""
+def create_tool(name: str, on_hand: bool = False) -> dict[str, Any]:
+    """Create a kitchen tool, optionally marking it on hand for your household."""
     name = validate_non_empty(name, "name")
-    return format_taxonomy_item(_get_client().create_tool({"name": name}))
+    client = _get_client()
+    household = client.household_slug()
+    body: dict[str, Any] = {"name": name}
+    if on_hand:
+        body["householdsWithTool"] = [household]
+    return format_tool(client.create_tool(body), household)
 
 
 @mcp.tool()
-def update_tool(tool_id: str, name: str) -> dict[str, Any]:
-    """Rename a kitchen tool by UUID."""
+def update_tool(
+    tool_id: str, name: str = "", on_hand: bool | None = None
+) -> dict[str, Any]:
+    """Rename a kitchen tool and/or set whether your household has it on hand.
+
+    Omitted fields are unchanged. For many tools, use `set_tools_on_hand`.
+    """
     tool_id = validate_uuid(tool_id, "tool_id")
-    name = validate_non_empty(name, "name")
-    return format_taxonomy_item(_get_client().update_tool(tool_id, {"name": name}))
+    name = name.strip()
+    if not name and on_hand is None:
+        raise ValueError("update_tool called with no changes.")
+    client = _get_client()
+    household = client.household_slug()
+    if on_hand is None:
+        tool = client.update_tool(tool_id, {"name": name})
+    else:
+        tool = client.set_tool_on_hand(tool_id, on_hand, name=name)
+    return format_tool(tool, household)
+
+
+@mcp.tool()
+def set_tools_on_hand(tool_ids_json: str, on_hand: bool) -> list[dict[str, Any]]:
+    """Set whether your household has each of several kitchen tools on hand.
+
+    `tool_ids_json` is a JSON array of tool UUIDs. Tools are updated one at a
+    time, stopping at the first failure; it is safe to run again.
+    """
+    tool_ids = [
+        validate_uuid(tool_id, "tool_id")
+        for tool_id in _parse_name_list(tool_ids_json, "tool_ids_json")
+    ]
+    if not tool_ids:
+        raise ValueError("tool_ids_json cannot be empty.")
+    client = _get_client()
+    household = client.household_slug()
+    updated: list[dict[str, Any]] = []
+    for tool_id in tool_ids:
+        try:
+            tool = client.set_tool_on_hand(tool_id, on_hand)
+        except (MealieError, httpx.HTTPError) as exc:
+            raise MealieError(
+                f"set_tools_on_hand stopped at {tool_id} after "
+                f"{len(updated)} of {len(tool_ids)} tools: {exc}",
+                status_code=getattr(exc, "status_code", None),
+            ) from exc
+        updated.append(format_tool(tool, household))
+    return updated
 
 
 @mcp.tool()

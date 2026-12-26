@@ -161,13 +161,14 @@ Used by Mealie's random-meal generator.
 
 ### Taxonomy (full CRUD per resource)
 
-Categories, tags, and kitchen tools share a uniform `{name}` create surface.
+Categories and tags share a uniform `{name}` create surface. Kitchen tools also take
+`on_hand`, which applies to the token owner's household only.
 
 | Resource    | Tools                                                                  |
 | ----------- | ---------------------------------------------------------------------- |
 | Categories  | `list_categories`, `get_category`, `create_category`, `update_category`, `delete_category` |
 | Tags        | `list_tags`, `get_tag`, `create_tag`, `update_tag`, `delete_tag`       |
-| Kitchen tools | `list_tools`, `get_tool`, `create_tool`, `update_tool`, `delete_tool` |
+| Kitchen tools | `list_tools`, `get_tool`, `create_tool`, `update_tool`, `delete_tool`, `set_tools_on_hand` |
 | Foods       | `list_foods`, `get_food`, `create_food`, `update_food`, `delete_food`  |
 | Units       | `list_units`, `get_unit`, `create_unit`, `update_unit`, `delete_unit`  |
 | Labels      | `list_labels`, `get_label`, `create_label`, `update_label`, `delete_label` |
