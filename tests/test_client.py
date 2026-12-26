@@ -370,6 +370,13 @@ class TestToolOnHand:
         assert body["name"] == "Wok"
         assert body["householdsWithTool"] == ["family"]
 
+    def test_plain_rename_keeps_households(self, client):
+        self._queue(client, ["cabin", "family"])
+        client.update_tool("t", {"name": "Wok"})
+        body = client._http.request.call_args.kwargs["json"]
+        assert body["name"] == "Wok"
+        assert body["householdsWithTool"] == ["cabin", "family"]
+
     def test_already_set_skips_put(self, client):
         tool = self._queue(client, ["family"])
         assert client.set_tool_on_hand("t", True) == tool
