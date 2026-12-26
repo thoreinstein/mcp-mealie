@@ -29,6 +29,7 @@ class MealieClient:
             headers={"Authorization": f"Bearer {self._token}"},
         )
         self._self_user_id: str | None = None
+        self._self_household_slug: str | None = None
 
     # ------------------------------------------------------------------
     # Internals
@@ -82,6 +83,12 @@ class MealieClient:
             user = self.whoami()
             self._self_user_id = str(user["id"])
         return self._self_user_id
+
+    def household_slug(self) -> str:
+        """Slug of the token owner's household."""
+        if self._self_household_slug is None:
+            self._self_household_slug = str(self.whoami()["householdSlug"])
+        return self._self_household_slug
 
     def set_recipe_rating(
         self,
@@ -695,6 +702,32 @@ class MealieClient:
     def update_tool(self, tool_id: str, patch: dict[str, Any]):
         return self._taxonomy_update(
             "/api/organizers/tools", tool_id, patch, f"update_tool({tool_id})"
+        )
+
+    def set_tool_on_hand(
+        self, tool_id: str, on_hand: bool, *, name: str = ""
+    ) -> dict[str, Any]:
+        """Set on hand for the token owner's household, optionally renaming.
+
+        Mealie replaces the whole household list on PUT, so other households'
+        entries are carried over. Nothing is written if nothing would change.
+        """
+        household = self.household_slug()
+        current = self.get_tool(tool_id)
+        households = current.get("householdsWithTool") or []
+        if not name and (household in households) == on_hand:
+            return current
+        updated = [h for h in households if h != household]
+        if on_hand:
+            updated.append(household)
+        body = {**current, "householdsWithTool": updated}
+        if name:
+            body["name"] = name
+        return self._request(
+            "PUT",
+            f"/api/organizers/tools/{tool_id}",
+            json=body,
+            action=f"set_tool_on_hand({tool_id})",
         )
 
     def delete_tool(self, tool_id: str):

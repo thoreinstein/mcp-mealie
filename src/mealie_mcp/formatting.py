@@ -231,12 +231,19 @@ def format_shopping_item(i: dict[str, Any]) -> dict[str, Any]:
 
 
 def format_taxonomy_item(t: dict[str, Any]) -> dict[str, Any]:
-    """Shared formatter for categories / tags / tools (same shape)."""
+    """Shared formatter for the fields categories, tags and tools have in common."""
     return {
         "id": t.get("id"),
         "name": t.get("name"),
         "slug": t.get("slug"),
-        "on_hand": t.get("onHand"),
+    }
+
+
+def format_tool(t: dict[str, Any], household: str) -> dict[str, Any]:
+    """Format a kitchen tool; `on_hand` is for the given household slug."""
+    return {
+        **format_taxonomy_item(t),
+        "on_hand": household in (t.get("householdsWithTool") or []),
     }
 
 

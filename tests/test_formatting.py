@@ -16,6 +16,7 @@ from mealie_mcp.formatting import (
     format_shopping_item,
     format_shopping_list,
     format_taxonomy_item,
+    format_tool,
     format_unit,
     format_user,
 )
@@ -287,6 +288,23 @@ class TestFormatTaxonomy:
     def test_item(self):
         out = format_taxonomy_item({"id": "i", "name": "Mains", "slug": "mains"})
         assert out["slug"] == "mains"
+        assert "on_hand" not in out
+
+    def test_tool_on_hand(self):
+        tool = {
+            "id": "t",
+            "name": "Wok",
+            "slug": "wok",
+            "householdsWithTool": ["family"],
+        }
+        assert format_tool(tool, "family") == {
+            "id": "t",
+            "name": "Wok",
+            "slug": "wok",
+            "on_hand": True,
+        }
+        assert format_tool(tool, "cabin")["on_hand"] is False
+        assert format_tool({"id": "t"}, "family")["on_hand"] is False
 
     def test_food(self):
         out = format_food(

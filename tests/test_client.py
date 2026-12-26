@@ -315,6 +315,68 @@ class TestTaxonomy:
         }
 
 
+class TestToolOnHand:
+    @pytest.fixture(autouse=True)
+    def household(self, client):
+        client._self_household_slug = "family"
+
+    @staticmethod
+    def _queue(client, households, name="Pan"):
+        tool = {"id": "t", "name": name, "householdsWithTool": households}
+        client._http.request.side_effect = [_json_response(tool), _json_response(tool)]
+        return tool
+
+    def test_household_slug_cached(self, client):
+        client._self_household_slug = None
+        client._http.request.return_value = _json_response(
+            {"id": "u", "householdSlug": "family"}
+        )
+        assert client.household_slug() == "family"
+        assert client.household_slug() == "family"
+        client._http.request.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("current", "on_hand", "expected"),
+        [
+            (["cabin"], True, ["cabin", "family"]),
+            (["cabin", "family"], False, ["cabin"]),
+            (None, True, ["family"]),
+        ],
+    )
+    def test_edits_only_own_household(self, client, current, on_hand, expected):
+        self._queue(client, current)
+        client.set_tool_on_hand("t", on_hand)
+        args, kwargs = client._http.request.call_args
+        assert args == ("PUT", "/api/organizers/tools/t")
+        assert kwargs["json"] == {
+            "id": "t",
+            "name": "Pan",
+            "householdsWithTool": expected,
+        }
+
+    def test_on_hand_with_rename(self, client):
+        self._queue(client, [])
+        client.set_tool_on_hand("t", True, name="Wok")
+        methods = [c.args[0] for c in client._http.request.call_args_list]
+        assert methods.count("PUT") == 1
+        body = client._http.request.call_args.kwargs["json"]
+        assert body["name"] == "Wok"
+        assert body["householdsWithTool"] == ["family"]
+
+    def test_rename_when_already_on_hand(self, client):
+        self._queue(client, ["family"])
+        client.set_tool_on_hand("t", True, name="Wok")
+        body = client._http.request.call_args.kwargs["json"]
+        assert body["name"] == "Wok"
+        assert body["householdsWithTool"] == ["family"]
+
+    def test_already_set_skips_put(self, client):
+        tool = self._queue(client, ["family"])
+        assert client.set_tool_on_hand("t", True) == tool
+        methods = [c.args[0] for c in client._http.request.call_args_list]
+        assert methods == ["GET"]
+
+
 class TestErrorHandling:
     def test_raises_on_4xx(self, client):
         client._http.request.return_value = _json_response(
